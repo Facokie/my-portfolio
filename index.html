@@ -392,30 +392,92 @@
       z-index: 1;
     }
 
-    @media (max-width: 920px) {
-      :root {
-        --page-w: min(92vw, 410px);
-        --page-h: min(82vh, 580px);
-      }
-      .book-wrapper.is-open,
-      .book-wrapper.is-back-closed {
-        transform: translateX(0);
-      }
-      .book-wrapper.is-open .book-shadow,
-      .book-wrapper.is-back-closed .book-shadow {
-        left: -6px;
-        right: -6px;
-      }
-      .sheet.flipped {
-        transform: rotateY(-180deg);
-        opacity: 0;
-        pointer-events: none;
-        transition: transform 0.65s ease, opacity 0.3s ease 0.3s;
-      }
+    /* Escala fija y proporcional para ambas hojas en cualquier pantalla */
+    html, body {
+      overflow: hidden;
+      height: 100%;
+      width: 100%;
+      touch-action: manipulation;
+    }
+
+    .stage {
+      position: fixed;
+      inset: 0;
+      width: 100vw;
+      height: 100vh;
+      height: 100dvh;
+      min-height: 0;
+      padding: 0;
+      overflow: hidden;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      perspective: 2200px;
+      transform-origin: center center;
+      transition: transform 0.45s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+
+    /* Smartphone en vertical: gira automáticamente 90° en sentido antihorario
+       (borde derecho del celular hacia arriba) para vista apaisada */
+    .stage.is-auto-landscape {
+      width: 100vh;
+      width: 100dvh;
+      height: 100vw;
+      left: 50%;
+      top: 50%;
+      right: auto;
+      bottom: auto;
+      transform: translate(-50%, -50%) rotate(-90deg);
+    }
+
+    .book-wrapper {
+      flex-shrink: 0;
+      width: var(--page-w);
+      height: var(--page-h);
+      transform-origin: center center;
+      transform: scale(var(--book-scale, 1));
+    }
+
+    .book-wrapper.is-open {
+      transform: scale(var(--book-scale, 1)) translateX(calc(var(--page-w) / 2));
+    }
+
+    .book-wrapper.is-back-closed {
+      transform: scale(var(--book-scale, 1)) translateX(var(--page-w));
+    }
+
+    .fs-btn {
+      position: fixed;
+      top: 12px;
+      right: 12px;
+      z-index: 9999;
+      padding: 6px 10px;
+      font-size: 10px;
+      font-weight: 600;
+      letter-spacing: 0.14em;
+      text-transform: uppercase;
+      background: rgba(35, 35, 33, 0.78);
+      color: #f4f1ea;
+      border: 1px solid rgba(200, 184, 157, 0.55);
+      border-radius: 3px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      transition: background 0.2s ease, opacity 0.2s ease;
+    }
+    .fs-btn:hover {
+      background: rgba(200, 184, 157, 0.92);
+      color: #1a1a1a;
+    }
+    .is-fullscreen .fs-btn {
+      opacity: 0.35;
+    }
+    .is-fullscreen .fs-btn:hover {
+      opacity: 1;
     }
   </style>
 </head>
 <body class="select-none">
+  <button id="fs-toggle-btn" class="fs-btn" type="button">⛶ Pantalla completa</button>
   <main class="stage">
     <div id="book-wrapper" class="book-wrapper">
       <div class="book-shadow"></div>
@@ -1674,6 +1736,100 @@
         if (e.key === 'ArrowRight') goNext();
         if (e.key === 'ArrowLeft') goPrev();
       });
+
+
+      // ---- Escala proporcional fija + rotación automática en móvil + pantalla completa ----
+      const stageEl = document.querySelector('.stage');
+      const PAGE_W = 440;
+      const PAGE_H = 590;
+      const SPREAD_W = PAGE_W * 2; // 880px libro abierto (ambas hojas visibles)
+      let fsTriedOnGesture = false;
+
+      function isMobileDevice() {
+        return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) ||
+          (window.matchMedia && window.matchMedia('(pointer: coarse)').matches && Math.min(window.innerWidth, window.innerHeight) <= 920);
+      }
+
+      function applyViewportScale() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const mobilePortrait = isMobileDevice() && vh > vw;
+
+        if (stageEl) {
+          stageEl.classList.toggle('is-auto-landscape', mobilePortrait);
+        }
+
+        // Si se rotó -90deg, el ancho disponible es vh y el alto disponible es vw
+        const availW = mobilePortrait ? vh : vw;
+        const availH = mobilePortrait ? vw : vh;
+
+        const padX = 28;
+        const padY = 28;
+        const scaleX = (availW - padX) / SPREAD_W;
+        const scaleY = (availH - padY) / PAGE_H;
+        const scale = Math.max(0.28, Math.min(scaleX, scaleY, 1.35));
+
+        bookWrapper.style.setProperty('--book-scale', scale.toFixed(4));
+      }
+
+      function enterFullscreenAndLandscape() {
+        const root = document.documentElement;
+        const req = root.requestFullscreen || root.webkitRequestFullscreen || root.msRequestFullscreen;
+        if (req && !document.fullscreenElement && !document.webkitFullscreenElement) {
+          const promise = req.call(root);
+          if (promise && typeof promise.then === 'function') {
+            promise.then(() => {
+              document.body.classList.add('is-fullscreen');
+              if (isMobileDevice() && screen.orientation && screen.orientation.lock) {
+                screen.orientation.lock('landscape-primary').catch(() => {
+                  screen.orientation.lock('landscape').catch(() => {});
+                });
+              }
+              setTimeout(applyViewportScale, 120);
+            }).catch(() => {});
+          }
+        }
+      }
+
+      function toggleFullscreen() {
+        if (document.fullscreenElement || document.webkitFullscreenElement) {
+          const exit = document.exitFullscreen || document.webkitExitFullscreen || document.msExitFullscreen;
+          if (exit) exit.call(document);
+        } else {
+          enterFullscreenAndLandscape();
+        }
+      }
+
+      document.addEventListener('fullscreenchange', () => {
+        const isFs = Boolean(document.fullscreenElement || document.webkitFullscreenElement);
+        document.body.classList.toggle('is-fullscreen', isFs);
+        setTimeout(applyViewportScale, 120);
+      });
+
+      // Intento automático al cargar (algunos navegadores/WebView lo permiten directo)
+      enterFullscreenAndLandscape();
+
+      // Respaldo obligatorio en el primer toque/clic (estándar de seguridad de Chrome/Brave/Safari)
+      const firstGestureHandler = () => {
+        if (!fsTriedOnGesture) {
+          fsTriedOnGesture = true;
+          enterFullscreenAndLandscape();
+        }
+      };
+      document.addEventListener('pointerdown', firstGestureHandler, { once: true });
+      document.addEventListener('click', firstGestureHandler, { once: true });
+
+      const fsBtn = document.getElementById('fs-toggle-btn');
+      if (fsBtn) {
+        fsBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          toggleFullscreen();
+        });
+      }
+
+      window.addEventListener('resize', applyViewportScale);
+      window.addEventListener('orientationchange', () => setTimeout(applyViewportScale, 150));
+      applyViewportScale();
 
       updateState();
     })();
